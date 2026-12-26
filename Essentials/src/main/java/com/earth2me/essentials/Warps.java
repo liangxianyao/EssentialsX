@@ -3,25 +3,29 @@ package com.earth2me.essentials;
 import com.earth2me.essentials.adventure.AdventureUtil;
 import com.earth2me.essentials.commands.WarpNotFoundException;
 import com.earth2me.essentials.config.EssentialsConfiguration;
+import com.earth2me.essentials.config.entities.LazyLocation;
 import com.earth2me.essentials.utils.StringUtil;
 import net.ess3.api.InvalidNameException;
 import net.ess3.api.TranslatableException;
 import org.bukkit.Location;
+import org.spongepowered.configurate.CommentedConfigurationNode;
+import org.spongepowered.configurate.serialize.SerializationException;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.logging.Level;
 
 import static com.earth2me.essentials.I18n.tlLiteral;
 
 public class Warps implements IConf, net.ess3.api.IWarps {
-    private final Map<StringIgnoreCase, EssentialsConfiguration> warpPoints = new HashMap<>();
+    private final Map<String, WarpEntry> warpPoints = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private final Set<String> conflicts = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final File warpsFolder;
 
     public Warps(final File dataFolder) {
@@ -32,38 +36,56 @@ public class Warps implements IConf, net.ess3.api.IWarps {
         reloadConfig();
     }
 
+    private static final class WarpEntry {
+        final EssentialsConfiguration file;
+        final String groupKey;
+
+        WarpEntry(final EssentialsConfiguration file, final String groupKey) {
+            this.file = file;
+            this.groupKey = groupKey;
+        }
+
+        CommentedConfigurationNode node(final CommentedConfigurationNode root) {
+            return groupKey == null ? root : root.node("warps", groupKey);
+        }
+    }
+
     @Override
-    public boolean isEmpty() {
+    public synchronized boolean isEmpty() {
         return warpPoints.isEmpty();
     }
 
     @Override
-    public boolean isWarp(String name) {
-        return warpPoints.containsKey(new StringIgnoreCase(name));
+    public synchronized boolean isWarp(final String name) {
+        return warpPoints.containsKey(name);
     }
 
     @Override
-    public Collection<String> getList() {
-        final List<String> keys = new ArrayList<>();
-        for (final StringIgnoreCase stringIgnoreCase : warpPoints.keySet()) {
-            keys.add(stringIgnoreCase.getString());
+    public synchronized Collection<String> getList() {
+        return new ArrayList<>(warpPoints.keySet());
+    }
+
+    private CommentedConfigurationNode findNode(final String name) throws WarpNotFoundException {
+        final WarpEntry entry = warpPoints.get(name);
+        if (entry == null) {
+            throw new WarpNotFoundException();
         }
-        keys.sort(String.CASE_INSENSITIVE_ORDER);
-        return keys;
+        return entry.node(entry.file.getRootNode());
     }
 
     @Override
-    public Location getWarp(final String warp) throws WarpNotFoundException {
-        final EssentialsConfiguration conf = warpPoints.get(new StringIgnoreCase(warp));
-        if (conf == null) {
-            throw new WarpNotFoundException();
+    public synchronized Location getWarp(final String warp) throws WarpNotFoundException {
+        final CommentedConfigurationNode node = findNode(warp);
+        try {
+            final LazyLocation stored = node.get(LazyLocation.class);
+            final Location location = stored == null ? null : stored.location();
+            if (location != null) {
+                return location;
+            }
+        } catch (final SerializationException ex) {
+            Essentials.getWrappedLogger().log(Level.WARNING, "Invalid warp: " + warp, ex);
         }
-
-        final Location loc = conf.getLocation(null).location();
-        if (loc == null) {
-            throw new WarpNotFoundException();
-        }
-        return loc;
+        throw new WarpNotFoundException();
     }
 
     @Override
@@ -72,72 +94,119 @@ public class Warps implements IConf, net.ess3.api.IWarps {
     }
 
     @Override
-    public void setWarp(final IUser user, final String name, final Location loc) throws Exception {
-        final String filename = StringUtil.sanitizeFileName(name);
-        EssentialsConfiguration conf = warpPoints.get(new StringIgnoreCase(name));
-        if (conf == null) {
-            final File confFile = new File(warpsFolder, filename + ".yml");
-            if (confFile.exists()) {
+    public synchronized void setWarp(final IUser user, final String name, final Location loc) throws Exception {
+        if (conflicts.contains(name)) {
+            throw new TranslatableException("similarWarpExist");
+        }
+        WarpEntry entry = warpPoints.get(name);
+        if (entry == null) {
+            final File path = new File(warpsFolder, StringUtil.sanitizeFileName(name) + ".yml");
+            if (path.exists()) {
                 throw new TranslatableException("similarWarpExist");
             }
-            conf = new EssentialsConfiguration(confFile);
-            conf.load();
-            warpPoints.put(new StringIgnoreCase(name), conf);
+            final EssentialsConfiguration file = new EssentialsConfiguration(path);
+            file.load();
+            entry = new WarpEntry(file, null);
         }
-        conf.setProperty(null, loc);
-        conf.setProperty("name", name);
+
+        final CommentedConfigurationNode next = entry.file.getRootNode().copy();
+        final CommentedConfigurationNode point = entry.node(next);
+        point.set(LazyLocation.class, LazyLocation.fromLocation(loc));
+        if (entry.groupKey == null) {
+            point.node("name").set(name);
+        }
         if (user != null) {
-            conf.setProperty("lastowner", user.getBase().getUniqueId().toString());
+            point.node("lastowner").set(user.getBase().getUniqueId().toString());
         }
-        conf.save();
+        entry.file.saveSnapshot(next);
+        warpPoints.put(name, entry);
     }
 
     @Override
-    public UUID getLastOwner(final String warp) throws WarpNotFoundException {
-        final EssentialsConfiguration conf = warpPoints.get(new StringIgnoreCase(warp));
-        if (conf == null) {
-            throw new WarpNotFoundException();
-        }
-        UUID uuid = null;
+    public synchronized UUID getLastOwner(final String warp) throws WarpNotFoundException {
+        final String value = findNode(warp).node("lastowner").getString();
         try {
-            uuid = UUID.fromString(conf.getString("lastowner", null));
-        } catch (final Exception ignored) {
+            return value == null ? null : UUID.fromString(value);
+        } catch (final IllegalArgumentException ignored) {
+            return null;
         }
-        return uuid;
     }
 
     @Override
-    public void removeWarp(final String name) throws Exception {
-        final EssentialsConfiguration conf = warpPoints.get(new StringIgnoreCase(name));
-        if (conf == null) {
+    public synchronized void removeWarp(final String name) throws Exception {
+        final WarpEntry entry = warpPoints.get(name);
+        if (entry == null) {
             throw new TranslatableException("warpNotExist");
         }
-        if (!conf.getFile().delete()) {
-            throw new TranslatableException("warpDeleteError");
+        if (entry.groupKey == null) {
+            if (!entry.file.getFile().delete()) {
+                throw new TranslatableException("warpDeleteError");
+            }
+        } else {
+            final CommentedConfigurationNode next = entry.file.getRootNode().copy();
+            next.node("warps").removeChild(entry.groupKey);
+            entry.file.saveSnapshot(next);
         }
-        warpPoints.remove(new StringIgnoreCase(name));
+        warpPoints.remove(name);
     }
 
     @Override
-    public final void reloadConfig() {
+    public final synchronized void reloadConfig() {
+        final File[] files = warpsFolder.listFiles(file -> file.isFile() && file.getName().endsWith(".yml"));
+        if (files == null) {
+            Essentials.getWrappedLogger().warning("Cannot list warps: " + warpsFolder);
+            return;
+        }
         warpPoints.clear();
-        final File[] listOfFiles = warpsFolder.listFiles();
-        if (listOfFiles != null) {
-            for (final File listOfFile : listOfFiles) {
-                final String filename = listOfFile.getName();
-                if (listOfFile.isFile() && filename.endsWith(".yml")) {
-                    try {
-                        final EssentialsConfiguration conf = new EssentialsConfiguration(listOfFile);
-                        conf.load();
-                        final String name = conf.getString("name", null);
-                        if (name != null && conf.hasProperty("world")) {
-                            warpPoints.put(new StringIgnoreCase(name), conf);
+        conflicts.clear();
+        for (final File path : files) {
+            try {
+                final EssentialsConfiguration file = new EssentialsConfiguration(path);
+                file.load();
+                final CommentedConfigurationNode root = file.getRootNode();
+                final CommentedConfigurationNode group = root.node("warps");
+                if (group.virtual()) {
+                    final String name = file.getString("name", null);
+                    if (name != null && file.hasProperty("world")) {
+                        register(name, new WarpEntry(file, null));
+                    }
+                } else if (!group.isMap() || !root.node("world").virtual() || !root.node("name").virtual()) {
+                    Essentials.getWrappedLogger().warning("Invalid or mixed warp file: " + path);
+                } else {
+                    for (final Map.Entry<Object, CommentedConfigurationNode> child : group.childrenMap().entrySet()) {
+                        final Object key = child.getKey();
+                        if (!(key instanceof String) || ((String) key).trim().isEmpty() || !validGroupPoint(child.getValue())) {
+                            Essentials.getWrappedLogger().warning("Invalid warp entry: " + path + " / " + key);
+                            continue;
                         }
-                    } catch (final Exception ex) {
-                        Essentials.getWrappedLogger().log(Level.WARNING, AdventureUtil.getAdventureFacet().miniToLegacy(tlLiteral("loadWarpError", filename)), ex);
+                        register((String) key, new WarpEntry(file, (String) key));
                     }
                 }
+            } catch (final Exception ex) {
+                Essentials.getWrappedLogger().log(Level.WARNING, AdventureUtil.getAdventureFacet().miniToLegacy(tlLiteral("loadWarpError", path.getName())), ex);
             }
+        }
+    }
+
+    private static boolean validGroupPoint(final CommentedConfigurationNode point) {
+        return !point.node("world").getString("").trim().isEmpty()
+                && Double.isFinite(point.node("x").getDouble(Double.NaN))
+                && Double.isFinite(point.node("y").getDouble(Double.NaN))
+                && Double.isFinite(point.node("z").getDouble(Double.NaN))
+                && Float.isFinite(point.node("yaw").getFloat(0))
+                && Float.isFinite(point.node("pitch").getFloat(0));
+    }
+
+    private void register(final String name, final WarpEntry entry) {
+        if (conflicts.contains(name)) {
+            Essentials.getWrappedLogger().warning("Additional duplicate warp: " + name + " in " + entry.file.getFile());
+            return;
+        }
+        final WarpEntry previous = warpPoints.put(name, entry);
+        if (previous != null) {
+            warpPoints.remove(name);
+            conflicts.add(name);
+            Essentials.getWrappedLogger().warning("Disabled duplicate warp: " + name + " in " + previous.file.getFile() + " and " + entry.file.getFile());
         }
     }
 
@@ -151,32 +220,7 @@ public class Warps implements IConf, net.ess3.api.IWarps {
     }
 
     @Override
-    public int getCount() {
-        return getList().size();
-    }
-
-    private static class StringIgnoreCase {
-        private final String string;
-
-        StringIgnoreCase(final String string) {
-            this.string = string;
-        }
-
-        @Override
-        public int hashCode() {
-            return getString().toLowerCase(Locale.ENGLISH).hashCode();
-        }
-
-        @Override
-        public boolean equals(final Object o) {
-            if (o instanceof StringIgnoreCase) {
-                return getString().equalsIgnoreCase(((StringIgnoreCase) o).getString());
-            }
-            return false;
-        }
-
-        public String getString() {
-            return string;
-        }
+    public synchronized int getCount() {
+        return warpPoints.size();
     }
 }

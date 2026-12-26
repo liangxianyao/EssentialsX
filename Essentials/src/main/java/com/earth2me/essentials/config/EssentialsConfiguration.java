@@ -454,6 +454,12 @@ public class EssentialsConfiguration {
         this.saveHook = saveHook;
     }
 
+    /** For synchronously managed files: publish the new tree only after the loader saves it. */
+    public synchronized void saveSnapshot(final CommentedConfigurationNode snapshot) throws ConfigurateException {
+        loader.save(snapshot);
+        configurationNode = snapshot;
+    }
+
     public synchronized void save() {
         if (!transaction.get()) {
             delaySave();

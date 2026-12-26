@@ -208,7 +208,10 @@ public abstract class AbstractChatHandler {
             return;
         }
 
-        if (event.recipients().size() < 2) {
+        final Player sender = user.getBase();
+        final boolean noVisibleRecipients = event.recipients().stream()
+                .noneMatch(recipient -> !recipient.equals(sender) && !ess.getUser(recipient).isHiddenFrom(sender));
+        if (noVisibleRecipients) {
             user.sendTl("localNoOne");
         }
 
@@ -225,7 +228,7 @@ public abstract class AbstractChatHandler {
         if (!spyEvent.isCancelled()) {
             final String legacyString = ess.getAdventureFacet().miniToLegacy(
                     String.format(spyEvent.getFormat(),
-                            ess.getAdventureFacet().legacyToMini(user.getDisplayName()) + "<reset>",
+                            ess.getAdventureFacet().legacyToMini(user.getDisplayName()),
                             ess.getAdventureFacet().legacyToMiniWithUrls(ess.getAdventureFacet().escapeTags(spyEvent.getMessage()))));
 
             for (final Player onlinePlayer : spyEvent.getRecipients()) {

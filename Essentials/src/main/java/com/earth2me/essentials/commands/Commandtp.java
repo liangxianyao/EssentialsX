@@ -56,7 +56,7 @@ public class Commandtp extends EssentialsCommand {
                     throw new NotEnoughArgumentsException(user.playerTl("teleportInvalidLocation"));
                 }
                 final Location locpos = new Location(user.getWorld(), x2, y2, z2, user.getLocation().getYaw(), user.getLocation().getPitch());
-                user.getAsyncTeleport().now(locpos, false, TeleportCause.COMMAND, future);
+                user.getAsyncTeleport().now(locpos, true, TeleportCause.COMMAND, future);
                 future.thenAccept(success -> {
                     if (success) {
                         user.sendTl("teleporting", locpos.getWorld().getName(), locpos.getBlockX(), locpos.getBlockY(), locpos.getBlockZ());
@@ -82,7 +82,7 @@ public class Commandtp extends EssentialsCommand {
                     throw new TranslatableException("teleportDisabled", target2.getDisplayName());
                 }
                 user.sendTl("teleporting", locposother.getWorld().getName(), locposother.getBlockX(), locposother.getBlockY(), locposother.getBlockZ());
-                target2.getAsyncTeleport().now(locposother, false, TeleportCause.COMMAND, future);
+                target2.getAsyncTeleport().now(user, locposother, false, TeleportCause.COMMAND, future);
                 future.thenAccept(success -> {
                     if (success) {
                         target2.sendTl("teleporting", locposother.getWorld().getName(), locposother.getBlockX(), locposother.getBlockY(), locposother.getBlockZ());
@@ -106,7 +106,7 @@ public class Commandtp extends EssentialsCommand {
                     throw new TranslatableException("noPerm", "essentials.worlds." + toPlayer.getWorld().getName());
                 }
                 target.sendTl("teleportAtoB", user.getDisplayName(), toPlayer.getDisplayName());
-                target.getAsyncTeleport().now(toPlayer.getBase(), false, TeleportCause.COMMAND, future);
+                target.getAsyncTeleport().now(user, toPlayer.getBase(), false, TeleportCause.COMMAND, future);
                 break;
         }
     }

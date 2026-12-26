@@ -36,6 +36,17 @@ dependencyResolutionManagement {
 
 pluginManagement {
     includeBuild("build-logic")
+    repositories {
+        // Fork of modmuss50/mod-publish-plugin#115 (CurseForge Bukkit plugin support); switch back once released
+        maven("https://repo.srnyx.com/snapshots/") {
+            content { includeGroupByRegex("me\\.modmuss50(\\..+)?") }
+        }
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
 rootProject.name = "EssentialsXParent"

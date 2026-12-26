@@ -158,6 +158,7 @@ public class Settings implements net.ess3.api.ISettings {
     private BigDecimal defaultMultiplier;
     private List<String> afkTimeoutCommands = Collections.emptyList();
     private Map<String, Long> flytimePermissionDurations = Collections.emptyMap();
+    private boolean flytimeDailyReset = true;
 
     public Settings(final IEssentials ess) {
         this.ess = ess;
@@ -222,6 +223,10 @@ public class Settings implements net.ess3.api.ISettings {
     @Override
     public int getHomeLimit(final String set) {
         return config.getInt("sethome-multiple." + set, config.getInt("sethome-multiple.default", 3));
+    }
+
+    public boolean isFlytimeDailyResetEnabled() {
+        return flytimeDailyReset;
     }
 
     public long getFlytimePermissionDurationTicks(final User user) {
@@ -986,6 +991,7 @@ public class Settings implements net.ess3.api.ISettings {
         defaultMultiplier = _getDefaultMultiplier();
         afkTimeoutCommands = _getAfkTimeoutCommands();
         flytimePermissionDurations = _getFlytimePermissionDurations();
+        flytimeDailyReset = config.getBoolean("flytime-daily-reset", true);
 
         reloadCount.incrementAndGet();
     }

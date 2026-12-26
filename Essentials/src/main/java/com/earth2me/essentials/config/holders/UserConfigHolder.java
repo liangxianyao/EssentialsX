@@ -446,6 +446,16 @@ public class UserConfigHolder {
 
         private boolean timedflightclaimed = false;
 
+        private long timedflightresetday = 0L;
+
+        public long timedFlightResetDay() {
+            return this.timedflightresetday;
+        }
+
+        public void timedFlightResetDay(final long value) {
+            this.timedflightresetday = value;
+        }
+
         public boolean timedFlightClaimed() {
             return this.timedflightclaimed;
         }

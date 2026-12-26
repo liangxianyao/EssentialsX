@@ -27,6 +27,7 @@ import net.ess3.provider.PlayerLocaleProvider;
 import net.essentialsx.api.v2.events.PreTransactionEvent;
 import net.essentialsx.api.v2.events.TransactionEvent;
 import net.essentialsx.api.v2.services.mail.MailSender;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -41,6 +42,8 @@ import org.bukkit.potion.PotionEffectType;
 import org.checkerframework.checker.nullness.qual.Nullable;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collection;
@@ -61,6 +64,7 @@ import static com.earth2me.essentials.I18n.tlLocale;
 
 public class User extends UserData implements Comparable<User>, IMessageRecipient, net.ess3.api.IUser {
     private static final Statistic PLAY_ONE_TICK = EnumUtil.getStatistic("PLAY_ONE_MINUTE", "PLAY_ONE_TICK");
+    private static final ZoneId TIMED_FLIGHT_RESET_ZONE = ZoneId.of("Asia/Shanghai");
 
     // User modules
     private final IMessageRecipient messageRecipient;
@@ -814,7 +818,39 @@ public class User extends UserData implements Comparable<User>, IMessageRecipien
         setTimedFlightState(calculateTimedFlightEndTick(pausedTicks), 0);
     }
 
+    boolean refreshTimedFlightAllowance(final Instant now) {
+        if (!Bukkit.isPrimaryThread()) {
+            throw new IllegalStateException("Timed flight refresh requires the server thread");
+        }
+        final Settings settings = (Settings) ess.getSettings();
+        if (!settings.isFlytimeDailyResetEnabled() || !getBase().isOnline()) {
+            return false;
+        }
+        final long day = now.atZone(TIMED_FLIGHT_RESET_ZONE).toLocalDate().toEpochDay();
+        if (day <= getTimedFlightResetDay() || !isAuthorized("essentials.flytime")) {
+            return false;
+        }
+        final long duration = settings.getFlytimePermissionDurationTicks(this);
+        if (duration <= 0) {
+            return false;
+        }
+        final long endTick = Math.addExact((long) getBase().getStatistic(PLAY_ONE_TICK), duration);
+        if (endTick > Integer.MAX_VALUE) {
+            // Leave the date untouched and allow the normal expiry check to run.
+            return false;
+        }
+        // A positive end tick records the enabled state, including a login across midnight.
+        // A reset replaces the balance; it must not extend yesterday's end tick.
+        if (getTimedFlightEndTick() > 0) {
+            resetTimedFlightAllowance(endTick, 0, day);
+        } else {
+            resetTimedFlightAllowance(0, duration, day);
+        }
+        return true;
+    }
+
     public boolean checkTimedFlightExpiry() {
+        refreshTimedFlightAllowance(Instant.now());
         if (getTimedFlightEndTick() <= 0 || !getBase().isOnline() || hasTimedFlight()) {
             return false;
         }

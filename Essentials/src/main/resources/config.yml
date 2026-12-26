@@ -242,11 +242,17 @@ world-change-preserve-flying: true
 # Fixed, one-time flight allowance granted when a player first uses /flytime.
 # Give the group essentials.flytime and essentials.flytime.duration.<rank>.
 # If a player has multiple ranks, the longest valid duration is used.
-# A claimed allowance is never automatically granted again, including after expiry or restart.
+# Daily reset replaces the balance at 00:00 Asia/Shanghai, preserving the /flytime switch.
+# Offline players receive only the current day's allowance on login, without accumulating missed days.
+# With daily reset disabled, the allowance can only be claimed once.
 # Durations accept one number followed by s, m, h, d or w. Online enabled time only is counted.
 flytime-permission-durations:
   basic: 10m
   vip: 1h
+
+# Defaults to true even when missing from an existing config. Set false for one-time allowances.
+# For eligible players, the daily reset also replaces any time added by administrators.
+flytime-daily-reset: true
 
 # Should Essentials preserve a player's flight status when they change game modes?
 # When enabled, if a player is flying when switching game modes, their flight will be maintained.

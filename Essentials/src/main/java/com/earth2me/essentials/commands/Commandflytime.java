@@ -80,6 +80,10 @@ public class Commandflytime extends EssentialsCommand {
             user.sendTl("flytimeNoTime");
             return;
         }
+        if (user.getBase().getAllowFlight()) {
+            user.sendTl("flytimeAlreadyFlying", user.getDisplayName());
+            return;
+        }
         try {
             user.calculateTimedFlightEndTick(user.getPausedTimedFlightTicks());
         } catch (final ArithmeticException ex) {

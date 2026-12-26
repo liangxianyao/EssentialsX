@@ -563,6 +563,15 @@ public abstract class UserData extends PlayerExtension implements IConf {
         return holder.timestamps().timedFlightClaimed();
     }
 
+    public long getTimedFlightResetDay() {
+        return holder.timestamps().timedFlightResetDay();
+    }
+
+    protected void resetTimedFlightAllowance(final long endTick, final long pausedTicks, final long day) {
+        holder.timestamps().timedFlightResetDay(day);
+        setTimedFlightState(endTick, pausedTicks, true);
+    }
+
     public void setTimedFlightState(final long endTick, final long pausedTicks) {
         setTimedFlightState(endTick, pausedTicks, false);
     }

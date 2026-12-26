@@ -22,7 +22,9 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -70,6 +72,164 @@ public class UserTest {
         ess.getPermissionsHandler().checkPermissions();
         Essentials.TESTING = false;
         base1.addAttachment(ess, "essentials.flytime", true);
+    }
+
+    private void setDailyFlightReset(final boolean enabled) throws Exception {
+        final Path file = ess.getSettings().getConfigFile().toPath();
+        final String contents = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+        Files.write(file, contents.replace("flytime-daily-reset: true", "flytime-daily-reset: " + enabled).getBytes(StandardCharsets.UTF_8));
+        ess.getSettings().reloadConfig();
+    }
+
+    private User dailyFlightUser() {
+        enableFlytimePermissions();
+        base1.addAttachment(ess, "essentials.flytime.duration.basic", true);
+        return ess.getUser(base1);
+    }
+
+    @Test
+    public void testDailyFlightResetsAtShanghaiMidnightAndKeepsEnabledState() {
+        final User user = dailyFlightUser();
+        final Instant before = Instant.parse("2030-11-18T15:59:59Z");
+        assertTrue(user.refreshTimedFlightAllowance(before));
+        user.resumeTimedFlight();
+        base1.setAllowFlight(true);
+        base1.setStatistic(PLAY_ONE_TICK, 100);
+        user.setTimedFlightEndTick(50000);
+        assertFalse(user.refreshTimedFlightAllowance(before));
+
+        assertTrue(user.refreshTimedFlightAllowance(before.plusSeconds(1)));
+        assertEquals(12100L, user.getTimedFlightEndTick());
+        assertEquals(12000L, user.getRemainingTimedFlightTicks());
+        assertEquals(0L, user.getPausedTimedFlightTicks());
+        assertTrue(base1.getAllowFlight());
+    }
+
+    @Test
+    public void testDailyFlightDoesNotRefillTwiceOrAfterReloadOrClockRollback() {
+        final User user = dailyFlightUser();
+        final Instant now = Instant.parse("2030-11-18T16:00:00Z");
+        assertTrue(user.refreshTimedFlightAllowance(now));
+        user.clearTimedFlight();
+        user.cleanup();
+        final User reloaded = new User(base1, ess);
+
+        assertFalse(reloaded.refreshTimedFlightAllowance(now.plusSeconds(60)));
+        assertFalse(reloaded.refreshTimedFlightAllowance(now.minusSeconds(1)));
+        assertEquals(0L, reloaded.getPausedTimedFlightTicks());
+        assertTrue(reloaded.hasClaimedTimedFlightAllowance());
+        assertEquals(user.getTimedFlightResetDay(), reloaded.getTimedFlightResetDay());
+    }
+
+    @Test
+    public void testDailyFlightPreservesPauseAndDoesNotAccumulateMissedDays() {
+        final User user = dailyFlightUser();
+        final Instant now = Instant.parse("2030-11-18T16:00:00Z");
+        user.refreshTimedFlightAllowance(now);
+        user.setTimedFlightState(0, 1000);
+        assertTrue(base1.disconnect());
+        assertFalse(user.refreshTimedFlightAllowance(now.plusSeconds(86400L * 7)));
+        assertEquals(1000L, user.getPausedTimedFlightTicks());
+        server.addPlayer(base1);
+        // Session permission attachments are cleared on logout; emulate LuckPerms on join.
+        base1.addAttachment(ess, "essentials.flytime", true);
+        base1.addAttachment(ess, "essentials.flytime.duration.basic", true);
+        final User rejoined = ess.getUser(base1);
+
+        assertTrue(base1.isOnline(), "Player should be online after rejoin");
+        assertTrue(rejoined.isAuthorized("essentials.flytime"), "Command permission should be restored on rejoin");
+        assertEquals(12000L, ((Settings) ess.getSettings()).getFlytimePermissionDurationTicks(rejoined), "Rank permission after rejoin");
+
+        assertTrue(rejoined.refreshTimedFlightAllowance(now.plusSeconds(86400L * 7)));
+        assertEquals(12000L, rejoined.getPausedTimedFlightTicks());
+        assertEquals(0L, rejoined.getTimedFlightEndTick());
+        assertFalse(base1.getAllowFlight());
+    }
+
+    @Test
+    public void testDailyFlightNeedsBothPermissionsAndUsesCurrentHighestRank() {
+        final User user = ess.getUser(base1);
+        enableFlytimePermissions();
+        final Instant now = Instant.parse("2030-11-18T16:00:00Z");
+        user.setTimedFlightState(0, 500);
+        assertFalse(user.refreshTimedFlightAllowance(now));
+        assertEquals(500L, user.getPausedTimedFlightTicks());
+        base1.addAttachment(ess, "essentials.flytime.duration.basic", true);
+        base1.addAttachment(ess, "essentials.flytime", false);
+        assertFalse(user.refreshTimedFlightAllowance(now));
+        base1.addAttachment(ess, "essentials.flytime", true);
+        base1.addAttachment(ess, "essentials.flytime.duration.vip", true);
+        assertTrue(user.refreshTimedFlightAllowance(now));
+        assertEquals(72000L, user.getPausedTimedFlightTicks());
+        base1.addAttachment(ess, "essentials.flytime.duration.vip", false);
+        assertTrue(user.refreshTimedFlightAllowance(now.plusSeconds(86400)));
+        assertEquals(12000L, user.getPausedTimedFlightTicks());
+    }
+
+    @Test
+    public void testDailyFlightRefreshCanBeDisabled() throws Exception {
+        final User user = dailyFlightUser();
+        setDailyFlightReset(false);
+        assertFalse(user.refreshTimedFlightAllowance(Instant.now()));
+        assertEquals(0L, user.getPausedTimedFlightTicks());
+    }
+
+    @Test
+    public void testDailyFlightOverflowDoesNotConsumeResetOrChangeBalance() {
+        final User user = dailyFlightUser();
+        final Instant now = Instant.parse("2030-11-18T16:00:00Z");
+        user.refreshTimedFlightAllowance(now);
+        user.resumeTimedFlight();
+        final long end = user.getTimedFlightEndTick();
+        final long day = user.getTimedFlightResetDay();
+        base1.setStatistic(PLAY_ONE_TICK, Integer.MAX_VALUE - 10);
+        assertFalse(user.refreshTimedFlightAllowance(now.plusSeconds(86400)));
+        assertEquals(day, user.getTimedFlightResetDay());
+        assertEquals(end, user.getTimedFlightEndTick());
+    }
+
+    @Test
+    public void testDailyFlightOverflowStillAllowsExpiredFlightToBeDisabled() {
+        final User user = dailyFlightUser();
+        user.refreshTimedFlightAllowance(Instant.now().minusSeconds(86400));
+        user.resumeTimedFlight();
+        base1.setAllowFlight(true);
+        base1.setStatistic(PLAY_ONE_TICK, Integer.MAX_VALUE - 10);
+        assertTrue(user.checkTimedFlightExpiry());
+        assertFalse(base1.getAllowFlight());
+        assertEquals(0L, user.getTimedFlightEndTick());
+    }
+
+    @Test
+    public void testDailyFlightRejectsMissingTimeAndAsyncPlayerAccess() throws Exception {
+        final User user = dailyFlightUser();
+        assertThrows(NullPointerException.class, () -> user.refreshTimedFlightAllowance(null));
+        CompletableFuture.runAsync(() -> assertThrows(IllegalStateException.class,
+            () -> user.refreshTimedFlightAllowance(Instant.now()))).get();
+        assertEquals(0L, user.getTimedFlightResetDay());
+    }
+
+    @Test
+    public void testDailyFlightDoesNotReplaceExistingUnlimitedFlight() throws Exception {
+        final User user = dailyFlightUser();
+        base1.setAllowFlight(true);
+        runFlytime(user);
+        assertTrue(base1.getAllowFlight());
+        assertEquals(0L, user.getTimedFlightEndTick());
+        assertEquals(12000L, user.getPausedTimedFlightTicks());
+    }
+
+    @Test
+    public void testDailyFlightAllowanceRefreshesPreviouslyClaimedUser() {
+        final User user = ess.getUser(base1);
+        enableFlytimePermissions();
+        base1.addAttachment(ess, "essentials.flytime.duration.basic", true);
+        user.setTimedFlightState(0, 0, true);
+
+        user.checkTimedFlightExpiry();
+
+        assertEquals(12000L, user.getPausedTimedFlightTicks());
+        assertFalse(base1.getAllowFlight());
     }
 
     @Test
@@ -199,6 +359,7 @@ public class UserTest {
     @Test
     public void testExpiredTimedFlightDisablesFlightAndClearsState() {
         final User user = ess.getUser(base1);
+        user.refreshTimedFlightAllowance(Instant.now());
         base1.setStatistic(PLAY_ONE_TICK, 300);
         base1.setAllowFlight(true);
         user.setTimedFlightEndTick(300);
@@ -209,7 +370,8 @@ public class UserTest {
     }
 
     @Test
-    public void testConfiguredFlightAllowanceIsClaimedOnlyOnce() throws Exception {
+    public void testConfiguredFlightAllowanceIsClaimedOnlyOnceWhenDailyResetDisabled() throws Exception {
+        setDailyFlightReset(false);
         final User user = ess.getUser(base1);
         enableFlytimePermissions();
         base1.addAttachment(ess, "essentials.flytime.duration.basic", true);
